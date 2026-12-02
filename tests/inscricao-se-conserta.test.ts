@@ -112,14 +112,50 @@ describe('o painel confere a inscrição e religa sozinho', () => {
     expect(chamadas.post).toBe(0);
   });
 
-  it('pedido recusado: devolve o que faltava em vez de lançar', async () => {
+  /*
+   * Pedido RECUSADO não é campo desmarcado no portal, e até 27/11/2026 as duas
+   * coisas devolviam `nao-resolveu`. Quem lia a tela recebia a frase do outro
+   * caso e ia mexer no portal de um aplicativo que estava com tudo marcado.
+   */
+  it('pedido recusado: diz que não conseguiu pedir, e não que o portal está faltando campo', async () => {
     const { chamadas } = recusa('pedido');
 
     const r = await garantirInscricao('1784', 'IGAAtoken');
 
-    expect(r.estado).toBe('nao-resolveu');
+    expect(r.estado).toBe('nao-consegui-pedir');
     expect(r.faltavam).toEqual(TODOS);
     expect(chamadas.post).toBe(1);
+  });
+
+  it('e traz o motivo que a Meta deu, em vez de engolir', async () => {
+    recusa('pedido');
+
+    const r = await garantirInscricao('1784', 'IGAAtoken');
+
+    expect(r.motivo).toContain('Invalid OAuth access token');
+  });
+
+  it('a pergunta recusada também traz o motivo', async () => {
+    recusa('pergunta');
+
+    const r = await garantirInscricao('1784', 'IGAAvencido');
+
+    expect(r.estado).toBe('sem-resposta');
+    expect(r.motivo).toContain('Invalid OAuth access token');
+  });
+
+  /*
+   * Campo desmarcado no portal NÃO é recusa: a Meta aceitou o pedido. Então
+   * aqui não há motivo nenhum a mostrar, e inventar um faria a tela acusar
+   * recusa que não houve.
+   */
+  it('campo desmarcado no portal não vira motivo de recusa', async () => {
+    instagram([['messages'], ['messages']]);
+
+    const r = await garantirInscricao('1784', 'IGAAtoken');
+
+    expect(r.estado).toBe('nao-resolveu');
+    expect(r.motivo).toBeNull();
   });
 
   // Remendo que derruba a tela de Logs é pior do que remendo nenhum: é a tela
@@ -135,11 +171,51 @@ describe('o painel confere a inscrição e religa sozinho', () => {
       campos: [],
       faltavam: [],
       aplicativos: [],
+      motivo: 'fetch failed',
     });
     // Rede fora não ganha segunda tentativa: dobrar o custo de toda falha para
     // cobrir o caso de campo recusado sairia caro na tela que mais se abre
     // quando algo já está errado.
     expect(buscar).toHaveBeenCalledTimes(1);
+  });
+
+  /*
+   * O motivo vai para a tela de Logs, então ele não pode levar token.
+   *
+   * Esta guarda afirma o invariante em vez de contar os formatos de erro de
+   * hoje: qualquer erro, da Meta ou da rede, e nenhum pedaço do token no texto.
+   * Erro de rede carrega a URL às vezes, e a URL tem `access_token` na query.
+   */
+  it('o motivo não carrega o token, mesmo quando o erro traz a URL inteira', async () => {
+    const token = 'IGAAfingindoserumtokendeverdade0123456789';
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        throw new Error(
+          `fetch failed: https://graph.instagram.com/v23.0/1784/subscribed_apps?access_token=${token}`,
+        );
+      }),
+    );
+
+    const r = await garantirInscricao('1784', token);
+
+    expect(r.motivo).not.toContain(token);
+    expect(r.motivo).toContain('access_token=(omitido)');
+  });
+
+  it('nem quando a própria Meta devolve o token no corpo do erro', async () => {
+    const token = 'EAAfingindoserumtokendeverdade0123456789';
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        Response.json({ error: { message: `Invalid token ${token}` } }, { status: 400 }),
+      ),
+    );
+
+    const r = await garantirInscricao('1784', token, 'https://graph.facebook.com');
+
+    expect(r.motivo).not.toContain(token);
+    expect(r.motivo).toContain('Invalid token');
   });
 
   it('respeita o endereço da conta, que no login unificado é outro', async () => {

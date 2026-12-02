@@ -162,6 +162,93 @@ describe('resumirEntrega diz o que o Meta mandou', () => {
   });
 });
 
+/*
+ * Em 27/11/2026, numa conta real que veio do ManyChat, a mensagem escrita de
+ * outra pessoa chegava e o painel registrava a entrega como "entrega sem
+ * comentário nem mensagem" — a mesma linha de uma confirmação de leitura. A
+ * conta pareceu, por dias, uma conta que não recebia mensagem nenhuma,
+ * enquanto a Meta entregava a conversa ao aplicativo antigo e mandava para cá
+ * uma cópia em `entry.standby`.
+ *
+ * A linha é o único lugar onde isso dá para ver, então ela precisa dizer as
+ * duas coisas: que a mensagem chegou, e de quem é a conversa.
+ */
+describe('mensagem em espera, de conversa que é de outro aplicativo', () => {
+  const emEspera = JSON.stringify({
+    object: 'instagram',
+    entry: [
+      {
+        id: '17841401359120739',
+        standby: [
+          {
+            sender: { id: '4131157293855491' },
+            recipient: { id: '17841401359120739' },
+            timestamp: 1764265305000,
+            message: { mid: 'm9', text: 'Oi' },
+          },
+        ],
+      },
+    ],
+  });
+
+  it('conta que a mensagem chegou e de quem é a conversa', () => {
+    expect(resumirEntrega(emEspera)).toBe(
+      'mensagem em espera de id 4131157293855491: “Oi” · a conversa é de outro aplicativo',
+    );
+  });
+
+  it('nunca diz que a entrega foi sem mensagem, porque houve mensagem', () => {
+    expect(resumirEntrega(emEspera)).not.toContain('sem comentário nem mensagem');
+  });
+
+  it('o eco em espera não se passa por mensagem de outra pessoa', () => {
+    const raw = JSON.stringify({
+      object: 'instagram',
+      entry: [
+        {
+          id: '1',
+          standby: [
+            {
+              sender: { id: '1' },
+              recipient: { id: '2' },
+              message: { mid: 'm', text: 'oi', is_echo: true },
+            },
+          ],
+        },
+      ],
+    });
+    expect(resumirEntrega(raw)).toContain('eco da DM que saiu daqui, em espera');
+  });
+
+  it('o que não é mensagem em espera continua com o nome que já tinha', () => {
+    const raw = JSON.stringify({
+      object: 'instagram',
+      entry: [{ id: '1', standby: [{ sender: { id: '1' }, read: { mid: 'x' } }] }],
+    });
+    expect(resumirEntrega(raw)).toContain('confirmação de leitura em espera');
+  });
+
+  it('entrega que traz evento conhecido e espera junto conta os dois', () => {
+    const raw = JSON.stringify({
+      object: 'instagram',
+      entry: [
+        {
+          id: '1',
+          messaging: [
+            { sender: { id: '999' }, recipient: { id: '1' }, message: { mid: 'm1', text: 'oi' } },
+          ],
+          standby: [
+            { sender: { id: '888' }, recipient: { id: '1' }, message: { mid: 'm2', text: 'olá' } },
+          ],
+        },
+      ],
+    });
+    const resumo = resumirEntrega(raw);
+    expect(resumo).toContain('mensagem de id 999');
+    expect(resumo).toContain('mensagem em espera de id 888');
+  });
+});
+
 describe('eco da DM', () => {
   it('diz que é a própria DM voltando, em vez de "mensagem"', () => {
     const raw = JSON.stringify({

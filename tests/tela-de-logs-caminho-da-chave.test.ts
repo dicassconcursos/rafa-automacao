@@ -257,6 +257,69 @@ describe('o caminho até a chave das mensagens', () => {
     expect(html).toContain('canal está vivo');
   });
 
+  /*
+   * Recusa da Meta e campo desmarcado no portal são coisas diferentes, e a
+   * frase de um é falsa no outro.
+   *
+   * Até 27/11/2026 os dois caíam no mesmo texto, que manda reconectar a conta
+   * e, se insistir, procurar o campo no portal. Numa instalação com TODOS os
+   * campos marcados no portal, esse conselho mandou procurar o que estava lá,
+   * e custou horas. `garantirInscricao` passou a separar os dois estados e a
+   * devolver o motivo da recusa; esta tela precisa usar a separação.
+   */
+  it('quando a Meta recusa, mostra o motivo dela', async () => {
+    camposQueFaltam.mockReturnValue(['comments']);
+    garantirInscricao.mockResolvedValue({
+      estado: 'nao-consegui-pedir',
+      motivo: 'Meta respondeu 400: (#200) Permissions error',
+      campos: ['messages'],
+      faltavam: ['comments'],
+      aplicativos: [{ appId: '1122334455', nome: null, campos: ['messages'] }],
+    });
+
+    const html = await abrir();
+
+    expect(html).toContain('recusou');
+    expect(html).toContain('Permissions error');
+  });
+
+  it('quando a Meta recusa, não manda reconectar nem culpar o portal', async () => {
+    camposQueFaltam.mockReturnValue(['comments']);
+    garantirInscricao.mockResolvedValue({
+      estado: 'nao-consegui-pedir',
+      motivo: 'Meta respondeu 400: (#200) Permissions error',
+      campos: ['messages'],
+      faltavam: ['comments'],
+      aplicativos: [{ appId: '1122334455', nome: null, campos: ['messages'] }],
+    });
+
+    const html = await abrir();
+
+    expect(html).not.toContain('conecte a conta de novo: a conexão pede todos os');
+    expect(html).not.toContain('não tem esse campo marcado');
+  });
+
+  /*
+   * Guarda do contrário: sem recusa, o conselho antigo continua valendo e não
+   * pode sumir junto. Campo faltando com a Meta tendo aceitado o pedido é
+   * exatamente o caso em que reconectar resolve.
+   */
+  it('sem recusa, continua mandando reconectar', async () => {
+    camposQueFaltam.mockReturnValue(['comments']);
+    garantirInscricao.mockResolvedValue({
+      estado: 'nao-resolveu',
+      motivo: null,
+      campos: ['messages'],
+      faltavam: ['comments'],
+      aplicativos: [{ appId: '1122334455', nome: null, campos: ['messages'] }],
+    });
+
+    const html = await abrir();
+
+    expect(html).toContain('não tem esse campo marcado');
+    expect(html).not.toContain('recusou');
+  });
+
   it('quando nem o eco chega, não afirma que o canal está vivo', async () => {
     recebimentoPorTipo.mockResolvedValue({
       comentarios: 12,

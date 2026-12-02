@@ -99,17 +99,43 @@ export default async function LogsPage({
       hostDoDialeto(conta.dialeto),
     );
     if (conferida.estado === 'sem-resposta') {
-      return { ok: false as const, motivo: 'nao-respondeu' as const };
+      return {
+        ok: false as const,
+        motivo: 'nao-respondeu' as const,
+        recusa: conferida.motivo,
+      };
     }
+    /*
+     * `recusada` é a Meta dizendo não ao pedido, e é coisa diferente de
+     * `nao-resolveu`, que é a Meta aceitando e o campo continuar fora.
+     *
+     * A diferença não é sutil: `nao-resolveu` é campo desmarcado no portal, e
+     * não se conserta daqui. Recusa é outra coisa, e o motivo dela é a única
+     * informação que diz qual. Em 27/11/2026 esses dois casos eram o mesmo
+     * texto, e a frase do primeiro mandou procurar no portal um campo que
+     * estava marcado. Ver `garantirInscricao`.
+     */
     return {
       ok: true as const,
       campos: conferida.campos,
       reassinada: conferida.estado === 'reassinada',
+      recusada: conferida.estado === 'nao-consegui-pedir',
+      recusa: conferida.motivo,
       faltavam: conferida.faltavam,
       aplicativos: conferida.aplicativos,
     };
   })();
   const faltando = inscricao.ok ? camposQueFaltam(inscricao.campos) : [];
+
+  // Chega comentário e nunca chega mensagem: ver `recebimentoPorTipo`.
+  const recebimento = await recebimentoPorTipo().catch(() => null);
+  /*
+   * Entregou alguma coisa aqui nos últimos trinta dias? Qualquer coisa serve:
+   * comentário, mensagem, clique em botão, eco do que saiu daqui.
+   */
+  const chegouAlgo =
+    recebimento !== null &&
+    recebimento.comentarios + recebimento.entrada + recebimento.cliques + recebimento.nossos > 0;
 
   /*
    * Os avisos desta conta estão indo para outro aplicativo?
@@ -123,8 +149,18 @@ export default async function LogsPage({
    * Silêncio quando não se sabe: sem identificação no ambiente ou na resposta
    * da Meta, `aplicativosEstranhos` devolve lista vazia e esta tela não diz
    * nada. Acusar por falta de dado manda consertar o que não está quebrado.
+   *
+   * E silêncio quando a entrega está acontecendo. O número que a Meta devolve
+   * em `subscribed_apps` nem sempre é o mesmo número que o painel tem em
+   * `IG_APP_ID`: o mesmo aplicativo tem um id do Facebook e um id do
+   * Instagram, e qual dos dois está no ambiente depende de qual tela do portal
+   * a pessoa copiou. Em 27/11/2026 essa comparação acusou "vai para outro
+   * aplicativo" num painel que estava recebendo DM naquele minuto. Se chegou
+   * evento aqui, a entrega chega aqui, e a acusação é falsa quaisquer que
+   * sejam os números. Então ela só vale quando não chegou nada, que é
+   * exatamente o caso de novembro para o qual ela foi escrita.
    */
-  const estranhos = inscricao.ok
+  const estranhos = inscricao.ok && !chegouAlgo
     ? aplicativosEstranhos(inscricao.aplicativos, process.env.IG_APP_ID ?? '')
     : [];
 
@@ -137,8 +173,6 @@ export default async function LogsPage({
    * então esse é o estado inicial de toda instalação nova. Melhor esforço:
    * esta tela nunca pode quebrar por causa de um diagnóstico.
    */
-  // Chega comentário e nunca chega mensagem: ver `recebimentoPorTipo`.
-  const recebimento = await recebimentoPorTipo().catch(() => null);
   /*
    * Três estados, não um, e eles pedem conselhos diferentes.
    *
@@ -271,6 +305,7 @@ export default async function LogsPage({
                           <div className="flex flex-wrap items-center justify-between gap-2"><span className="font-medium">{entrega.automationName}</span><Chip cor={corDoStatus(entrega.status)}>{desfecho.rotulo}</Chip></div>
                           <p className="mt-1 text-xs">{dataPtBr(entrega.createdAt)}</p>
                           {desfecho.detalhe && <p className="mt-2 break-all font-mono text-xs">{desfecho.detalhe}</p>}
+                          {desfecho.recados.map((recado) => <p key={recado} className="mt-2 text-xs">{recado}</p>)}
                         </li>;
                       })}
                     </ul>
@@ -301,6 +336,7 @@ export default async function LogsPage({
               <div className="flex flex-wrap items-center justify-between gap-3"><div className="flex flex-wrap items-center gap-2"><span className="font-medium">{entrega.automationName}</span>{entrega.kind === 'follow_up' && <Chip>Continuação {entrega.continuacao}</Chip>}</div><Chip cor={corDoStatus(entrega.status)}>{desfecho.rotulo}</Chip></div>
               <p className="mt-1 text-xs">{entrega.igUserId} · {dataPtBr(entrega.createdAt)}</p>
               {desfecho.detalhe && <p className="mt-2 break-all font-mono text-xs">{desfecho.detalhe}</p>}
+              {desfecho.recados.map((recado) => <p key={recado} className="mt-2 text-xs">{recado}</p>)}
             </Cartao>;
           })}</div>
         )}
@@ -565,14 +601,44 @@ export default async function LogsPage({
                   <p className="font-medium">
                     Falta: {faltando.map((c) => NOME_DO_CAMPO[c] ?? c).join(', ')}.
                   </p>
-                  <p className="mt-1">
-                    {faltando.includes('comments')
-                      ? 'Sem o aviso de comentário, automação de comentário nunca dispara: o Instagram não conta para cá que alguém comentou. '
-                      : ''}
-                    Abra Configuração e conecte a conta de novo: a conexão pede todos os
-                    avisos. Se continuar faltando depois disso, o aplicativo no portal da
-                    Meta é que não tem esse campo marcado.
-                  </p>
+                  {/*
+                    Dois casos, duas frases, e trocá-las custa uma tarde.
+                    "Faltando" sem recusa é a Meta tendo aceitado o pedido: aí
+                    reconectar vale e, se insistir, é campo desmarcado no
+                    portal. Recusa é o pedido não ter sido aceito, e aí
+                    reconectar não muda nada e o portal não tem culpa. Em
+                    27/11/2026 as duas situações diziam a mesma coisa, e a
+                    frase do primeiro mandou procurar no portal um campo que
+                    estava marcado. Ver `garantirInscricao`.
+                  */}
+                  {inscricao.ok && inscricao.recusada ? (
+                    <>
+                      <p className="mt-1">
+                        {faltando.includes('comments')
+                          ? 'Sem o aviso de comentário, automação de comentário nunca dispara: o Instagram não conta para cá que alguém comentou. '
+                          : ''}
+                        A Meta <strong>recusou</strong> o pedido de assinar esses
+                        avisos. Então não adianta conectar a conta de novo nem
+                        procurar campo desmarcado no portal: o pedido nem chegou a
+                        ser aceito. A recusa dela está abaixo, em inglês. Guarde
+                        esta tela e procure o suporte.
+                      </p>
+                      {inscricao.recusa && (
+                        <p className="mt-1 break-all font-mono text-xs">
+                          {inscricao.recusa}
+                        </p>
+                      )}
+                    </>
+                  ) : (
+                    <p className="mt-1">
+                      {faltando.includes('comments')
+                        ? 'Sem o aviso de comentário, automação de comentário nunca dispara: o Instagram não conta para cá que alguém comentou. '
+                        : ''}
+                      Abra Configuração e conecte a conta de novo: a conexão pede todos os
+                      avisos. Se continuar faltando depois disso, o aplicativo no portal da
+                      Meta é que não tem esse campo marcado.
+                    </p>
+                  )}
                 </div>
               )}
             </>

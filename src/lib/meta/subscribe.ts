@@ -129,8 +129,34 @@ export function camposQueFaltam(inscritos: readonly string[]): string[] {
   return WEBHOOK_FIELDS.split(',').filter((campo) => !inscritos.includes(campo));
 }
 
+/**
+ * O motivo da recusa, limpo de segredo.
+ *
+ * Este texto vai para a tela de Logs, então ele não pode carregar token. A
+ * mensagem do `MetaApiError` é `Meta respondeu <status>: <corpo>`, e o corpo é
+ * o JSON de erro da Meta, que não traz o token — mas erro de rede carrega a URL
+ * às vezes, e a URL tem `access_token` na query. Então quem limpa é aqui, uma
+ * vez, e não cada chamador.
+ *
+ * O teste que prende isto afirma o invariante, e não os formatos de hoje:
+ * nenhum pedaço do token aparece no motivo, qualquer que seja o erro.
+ */
+export function semSegredo(texto: string): string {
+  return texto
+    .replace(/(access_token=)[^&\s"'»]+/gi, '$1(omitido)')
+    .replace(/\b(?:IGAA|IGQ|EAA)[A-Za-z0-9_-]{8,}/g, '(token omitido)');
+}
+
+function motivoDaFalha(erro: unknown): string {
+  if (erro instanceof MetaApiError) {
+    return semSegredo(`Meta respondeu ${erro.status}: ${erro.body}`.trim());
+  }
+  if (erro instanceof Error && erro.message.trim() !== '') return semSegredo(erro.message);
+  return 'Não consegui falar com a Meta, e ela não disse por quê.';
+}
+
 export type Reinscricao = {
-  estado: 'em-ordem' | 'reassinada' | 'nao-resolveu' | 'sem-resposta';
+  estado: 'em-ordem' | 'reassinada' | 'nao-resolveu' | 'nao-consegui-pedir' | 'sem-resposta';
   /** O que o Instagram está mandando agora. Vazio quando não deu para perguntar. */
   campos: string[];
   /** O que faltava quando a conferência começou. É isto que diz que houve corte. */
@@ -141,6 +167,16 @@ export type Reinscricao = {
    * que os avisos podem estar indo para outro aplicativo.
    */
   aplicativos: AplicativoInscrito[];
+  /**
+   * O que a Meta respondeu quando recusou. `null` quando não houve recusa.
+   *
+   * Existe porque não existir custou horas em 27/11/2026. Os dois `catch` desta
+   * função engoliam o motivo, e aí "a reinscrição não pegou" chegava à tela sem
+   * causa. Duas conversas passaram a tarde atribuindo isso a campo desmarcado
+   * no portal, que é o que a tela dizia, quando a Meta podia estar recusando o
+   * pedido por outra razão inteira.
+   */
+  motivo: string | null;
 };
 
 /**
@@ -164,10 +200,17 @@ export type Reinscricao = {
  * sempre que alguém abre a tela de Logs.
  *
  * `nao-resolveu` é a resposta que não se conserta daqui: pedimos, a Meta
- * aceitou, e o campo continua fora. Isso é o **aplicativo** sem o campo
+ * **aceitou**, e o campo continua fora. Isso é o **aplicativo** sem o campo
  * marcado no portal, e aí a inscrição da conta não tem como suprir —
  * `assinaturaDoAplicativo` é quem conta essa metade. Repetir o pedido nesse
  * caso é um gasto pequeno e deliberado, para não precisar guardar estado.
+ *
+ * `nao-consegui-pedir` é outra coisa, e separá-las é o conserto de 27/11/2026.
+ * Até aqui, pedido RECUSADO pela Meta devolvia `nao-resolveu` também, e quem
+ * lia a tela entendia a frase do caso de cima: campo desmarcado no portal.
+ * Duas conversas passaram uma tarde mandando mexer no portal de uma conta cujo
+ * aplicativo tinha todos os campos marcados. A recusa tem causa própria, e
+ * agora ela vem no `motivo`.
  *
  * Nunca lança: é remendo, e remendo que derruba a tela onde se vai quando algo
  * já está errado é pior do que remendo nenhum.
@@ -180,13 +223,21 @@ export async function garantirInscricao(
   let aplicativos: AplicativoInscrito[];
   try {
     aplicativos = await aplicativosInscritos(accountIgId, token, host);
-  } catch {
-    return { estado: 'sem-resposta', campos: [], faltavam: [], aplicativos: [] };
+  } catch (erro) {
+    return {
+      estado: 'sem-resposta',
+      campos: [],
+      faltavam: [],
+      aplicativos: [],
+      motivo: motivoDaFalha(erro),
+    };
   }
   const campos = [...new Set(aplicativos.flatMap((app) => app.campos))];
 
   const faltavam = camposQueFaltam(campos);
-  if (faltavam.length === 0) return { estado: 'em-ordem', campos, faltavam: [], aplicativos };
+  if (faltavam.length === 0) {
+    return { estado: 'em-ordem', campos, faltavam: [], aplicativos, motivo: null };
+  }
 
   try {
     await subscribeApp(accountIgId, token, host);
@@ -197,9 +248,16 @@ export async function garantirInscricao(
       campos: agora,
       faltavam,
       aplicativos: depois,
+      motivo: null,
     };
-  } catch {
-    return { estado: 'nao-resolveu', campos, faltavam, aplicativos };
+  } catch (erro) {
+    return {
+      estado: 'nao-consegui-pedir',
+      campos,
+      faltavam,
+      aplicativos,
+      motivo: motivoDaFalha(erro),
+    };
   }
 }
 

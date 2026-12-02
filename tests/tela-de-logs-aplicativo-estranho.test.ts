@@ -73,7 +73,12 @@ beforeEach(() => {
   requirePanelSession.mockReset().mockResolvedValue(undefined);
   listDeliveries.mockReset().mockResolvedValue([]);
   listRecentEvents.mockReset().mockResolvedValue([]);
-  recebimentoPorTipo.mockReset().mockResolvedValue({ comentarios: 0, entrada: 0 });
+  // A forma inteira que `recebimentoPorTipo` devolve. Dublê com campo faltando
+  // deixa a soma virar NaN e a comparação dar falso por acidente, e aí o teste
+  // passa por um motivo que não é o do código.
+  recebimentoPorTipo.mockReset().mockResolvedValue({
+    comentarios: 0, entrada: 0, cliques: 0, nossos: 0, desde: null,
+  });
   diagnosticarPessoa.mockReset().mockResolvedValue(null);
 });
 
@@ -113,6 +118,41 @@ describe('os avisos indo para outro aplicativo', () => {
     const html = await abrir();
 
     expect(html).not.toContain('vão para outro aplicativo');
+  });
+
+  /*
+   * O falso alarme de 27/11/2026. O mesmo aplicativo tem dois números na Meta,
+   * um do Facebook e um do Instagram, e `IG_APP_ID` guarda o que a pessoa
+   * copiou. Num painel que estava recebendo DM naquele minuto, a comparação
+   * acusou "vai para outro aplicativo" e mandou reconectar uma conta inteira.
+   * Se chegou evento aqui, a entrega chega aqui, e a acusação é falsa.
+   */
+  it.each([
+    ['comentário', { comentarios: 4, entrada: 0, cliques: 0, nossos: 0, desde: null }],
+    ['mensagem', { comentarios: 0, entrada: 1, cliques: 0, nossos: 0, desde: null }],
+    ['clique', { comentarios: 0, entrada: 0, cliques: 2, nossos: 0, desde: null }],
+    ['eco nosso', { comentarios: 0, entrada: 0, cliques: 0, nossos: 7, desde: null }],
+  ])('fica calada quando chegou %s aqui', async (_qual, recebido) => {
+    recebimentoPorTipo.mockResolvedValue(recebido);
+    aplicativosEstranhos.mockReturnValue([OUTRO]);
+
+    const html = await abrir();
+
+    expect(html).not.toContain('vão para outro aplicativo');
+    expect(aplicativosEstranhos).not.toHaveBeenCalled();
+  });
+
+  /*
+   * A guarda do contrário. Sem ela, calar a acusação sempre passaria, e o caso
+   * de novembro de 2026 voltaria a ficar sem tela nenhuma dizendo o que houve.
+   */
+  it('continua acusando quando não chegou nada', async () => {
+    recebimentoPorTipo.mockResolvedValue({
+      comentarios: 0, entrada: 0, cliques: 0, nossos: 0, desde: null,
+    });
+    aplicativosEstranhos.mockReturnValue([OUTRO]);
+
+    expect(await abrir()).toContain('vão para outro aplicativo');
   });
 
   it('não acusa quando não deu para perguntar ao Instagram', async () => {

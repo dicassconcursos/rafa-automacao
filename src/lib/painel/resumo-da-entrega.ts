@@ -60,8 +60,67 @@ const NOMES_DOS_CAMPOS: Readonly<Record<string, string>> = {
   message: 'mensagem que não virou evento',
 };
 
+function comoObjeto(valor: unknown): Record<string, unknown> | null {
+  return typeof valor === 'object' && valor !== null ? (valor as Record<string, unknown>) : null;
+}
+
+/*
+ * Mensagem em espera: a conversa é de outro aplicativo.
+ *
+ * Quando a página do Facebook tem outro aplicativo como padrão em Configuração
+ * da Página → Encaminhamento de conversas do Instagram, a Meta entrega a
+ * mensagem a ele e manda para cá uma cópia em `entry.standby`.
+ *
+ * O `parseEvents` não lê `standby`, e isso é decisão, não esquecimento:
+ * responder exigiria tomar a conversa do outro aplicativo, que pode estar
+ * atendendo alguém. Guardar no Atendimento também não serve — mostraria ao
+ * atendente uma conversa que ele não consegue responder.
+ *
+ * O que não se pode é calar. Até 27/11/2026 essa entrega aparecia como
+ * "entrega sem comentário nem mensagem", a mesma linha de uma confirmação de
+ * leitura, e foi essa mudez que fez uma conta real parecer uma conta que não
+ * recebia mensagem nenhuma — enquanto a mensagem chegava e ia para a
+ * ferramenta antiga.
+ */
+function itensEmEspera(payload: unknown): string[] {
+  const raiz = comoObjeto(payload);
+  if (!raiz) return [];
+
+  const objeto = typeof raiz.object === 'string' ? raiz.object : null;
+  if (objeto && objeto !== 'instagram') return [];
+
+  const descricoes: string[] = [];
+  for (const entrada of Array.isArray(raiz.entry) ? raiz.entry : []) {
+    const e = comoObjeto(entrada);
+    if (!e) continue;
+    for (const item of Array.isArray(e.standby) ? e.standby : []) {
+      const m = comoObjeto(item);
+      if (!m) continue;
+      const mensagem = comoObjeto(m.message);
+
+      if (mensagem && mensagem.is_echo !== true) {
+        const remetente = comoObjeto(m.sender);
+        const id = typeof remetente?.id === 'string' ? remetente.id : '';
+        const texto = typeof mensagem.text === 'string' ? mensagem.text : '';
+        descricoes.push(`mensagem em espera de ${quem(null, id)}${comAspas(texto)}`);
+        continue;
+      }
+
+      for (const chave of Object.keys(m)) {
+        if (chave === 'sender' || chave === 'recipient' || chave === 'timestamp') continue;
+        if (chave === 'message') {
+          descricoes.push('eco da DM que saiu daqui, em espera');
+          continue;
+        }
+        descricoes.push(`${NOMES_DOS_CAMPOS[chave] ?? chave} em espera`);
+      }
+    }
+  }
+  return descricoes;
+}
+
 function camposDaEntrega(payload: unknown): string[] {
-  const raiz = typeof payload === 'object' && payload !== null ? (payload as Record<string, unknown>) : null;
+  const raiz = comoObjeto(payload);
   if (!raiz) return [];
 
   const objeto = typeof raiz.object === 'string' ? raiz.object : null;
@@ -122,12 +181,24 @@ export function resumirEntrega(raw: string | null | undefined): string {
     return 'entrega ilegível';
   }
 
+  // Vem antes do resto porque muda a conclusão de quem lê: aqui a mensagem
+  // chegou, e o destino dela é outro aplicativo. Dizer "sem mensagem" seria o
+  // contrário do que aconteceu.
+  const espera = itensEmEspera(payload);
+  const emEspera = espera.length > 0
+    ? `${espera.join(' · ')} · a conversa é de outro aplicativo`
+    : null;
+
   if (eventos.length === 0) {
+    if (emEspera) return emEspera;
     const campos = camposDaEntrega(payload);
     return campos.length === 0
       ? 'entrega sem comentário nem mensagem'
       : `entrega sem comentário nem mensagem · ${campos.join(', ')}`;
   }
-  if (eventos.length === 1) return descrever(eventos[0]);
-  return `${eventos.length} eventos · ${eventos.map(descrever).join(' · ')}`;
+
+  const conhecidos = eventos.length === 1
+    ? descrever(eventos[0])
+    : `${eventos.length} eventos · ${eventos.map(descrever).join(' · ')}`;
+  return emEspera ? `${conhecidos} · ${emEspera}` : conhecidos;
 }
