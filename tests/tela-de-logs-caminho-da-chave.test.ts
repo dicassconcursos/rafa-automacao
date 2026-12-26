@@ -2,6 +2,18 @@ import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 
 /*
+ * Teto de tempo alto, de propósito.
+ *
+ * Cada caso destes arquivos chama `vi.resetModules()` e importa a tela de logs
+ * inteira outra vez, então o relógio aqui mede o compilador, não o produto. Em
+ * 26/12/2026 o conserto da Zernio na base engordou o grafo da tela e estes
+ * cinco arquivos passaram a estourar os 5 segundos padrão em parte das rodadas,
+ * sem nada ter quebrado: a suíte ficava vermelha por tempo, e vermelho que não
+ * é defeito ensina a mexer no teste.
+ */
+vi.setConfig({ testTimeout: 30_000 });
+
+/*
  * O caminho até a chave "Permitir acesso às mensagens", dito como a tela do
  * Instagram diz.
  *

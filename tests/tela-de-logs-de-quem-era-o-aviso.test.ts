@@ -2,6 +2,13 @@ import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 
 /*
+ * Teto de tempo alto, de propósito. O motivo inteiro está em
+ * `tela-de-logs-caminho-da-chave.test.ts`: cada caso recompila a tela, e os 5
+ * segundos padrão mediam o compilador, não o produto.
+ */
+vi.setConfig({ testTimeout: 30_000 });
+
+/*
  * A tela de Logs tem de DIZER de qual conta era o aviso que ela recusou — e tem
  * de calar quando o aviso não diz.
  *

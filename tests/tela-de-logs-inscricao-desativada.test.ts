@@ -2,6 +2,13 @@ import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 
 /*
+ * Teto de tempo alto, de propósito. O motivo inteiro está em
+ * `tela-de-logs-caminho-da-chave.test.ts`: cada caso recompila a tela, e os 5
+ * segundos padrão mediam o compilador, não o produto.
+ */
+vi.setConfig({ testTimeout: 30_000 });
+
+/*
  * Inscrição DESATIVADA com todos os campos no lugar: a tela tem de acusar, e
  * tem de calar quando a Meta não diz se ela está ligada.
  *

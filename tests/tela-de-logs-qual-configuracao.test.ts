@@ -2,6 +2,13 @@ import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 
 /*
+ * Teto de tempo alto, de propósito. O motivo inteiro está em
+ * `tela-de-logs-caminho-da-chave.test.ts`: cada caso recompila a tela, e os 5
+ * segundos padrão mediam o compilador, não o produto.
+ */
+vi.setConfig({ testTimeout: 30_000 });
+
+/*
  * Em qual das duas configurações da Meta esta instalação está, dito na tela.
  *
  * O painel grava o dialeto por conta desde que o login unificado apareceu, em
